@@ -70,6 +70,34 @@ class BatchTests(unittest.TestCase):
         unrevealed = self.action(next_card, 'good')
         self.assertEqual(unrevealed, next_card)
 
+    def test_archiving_advances_once_and_preserves_the_card(self):
+        self.words(2)
+        batch = self.start()
+        batch = self.action(self.action(batch, 'show'), 'good')
+        self.now += 3 * 86400
+        batch = self.start()
+        self.assertEqual(batch['card']['term'], 'term 1')
+        batch = self.action(self.action(batch, 'show'), 'good')
+        before = self.store.lookup('term 0')
+
+        completed = self.action(batch, 'archive')
+        self.assertTrue(completed['archived'])
+        self.assertEqual(completed['state'], 'complete')
+        self.assertEqual(completed['done'], 2)
+        replayed = self.action(batch, 'archive')
+        self.assertEqual(replayed['revision'], completed['revision'])
+        self.assertNotIn('archived', replayed)
+
+        self.store = Store(self.store.path)
+        self.assertEqual(self.store.lookup('TERM 0'), {**before, 'archived_at': self.now})
+        duplicate = self.store.save('term 0', before['type'], before['pronunciation'], before['meanings'])
+        self.assertEqual(duplicate['status'], 'already_saved')
+        self.assertEqual(duplicate['card']['archived_at'], self.now)
+        self.now += 7 * 86400
+        self.assertEqual(self.store.start_review('42', now=self.now)['card']['term'], 'term 1')
+        self.now += 86400
+        self.assertEqual([card['term'] for card in self.store.reserve('42', now=self.now)], ['term 1'])
+
     def test_stop_releases_unanswered_cards_without_changing_their_schedule(self):
         self.words(15)
         batch = self.start()
@@ -228,6 +256,20 @@ class ReviewPanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.lookup('term 0')['review_count'], 1)
         self.assertEqual(self.store.lookup('term 1')['review_count'], 0)
         self.assertIn('2/10', self.query.edit_message_text.call_args.kwargs['text'])
+
+    async def test_archive_button_advances_and_retry_leaves_next_card_active(self):
+        await send_reviews(self.bot, '42', self.store)
+        sent = self.bot.send_message.call_args.kwargs
+        data = self.callback(sent, 'archive')
+        handler = next(handler for handler in self.handlers if handler.callback == self.handler)
+        self.assertIsNotNone(handler.pattern.fullmatch(data))
+        next_card = await self.press(sent, 'archive')
+        self.query.answer.assert_awaited_once_with('Карточка в архиве')
+        self.assertIn('«term 1»', next_card['text'])
+        self.assertIn('2/10', next_card['text'])
+        self.assertIsNotNone(self.store.lookup('term 0')['archived_at'])
+        self.assertEqual(await self.press(sent, 'archive'), next_card)
+        self.assertIsNone(self.store.lookup('term 1')['archived_at'])
 
     async def test_manual_review_restores_panel_without_another_message(self):
         await send_reviews(self.bot, '42', self.store)

@@ -65,6 +65,9 @@ again returns the stored card with `Already saved.`
 Use `/review` to start a review on demand or restore an active panel. Repeated
 button presses do not grade a card twice. Unanswered cards remain due.
 
+Press **В архив** (archive) on a learned card to move on and exclude it from
+future reviews. The card and its review history stay in your vocabulary.
+
 Conversation context starts afresh on the first ordinary message of each
 Europe/Warsaw calendar day. `/new` and `/reset` also start a fresh conversation.
 Vocabulary cards and review schedules are stored separately and survive these

@@ -99,6 +99,8 @@ class Store:
             for name, default in (('pronunciation', ''), ('meanings', '[]')):
                 if name not in columns:
                     db.execute(f"ALTER TABLE cards ADD COLUMN {name} TEXT NOT NULL DEFAULT '{default}'")
+            if 'archived_at' not in columns:
+                db.execute('ALTER TABLE cards ADD COLUMN archived_at INTEGER')
 
     @contextmanager
     def connect(self):
@@ -151,7 +153,7 @@ class Store:
         now = int(time.time() if now is None else now)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            rows = db.execute('''SELECT * FROM cards WHERE next_review_at<=?
+            rows = db.execute('''SELECT * FROM cards WHERE next_review_at<=? AND archived_at IS NULL
                 AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.card_id=cards.id
                     AND r.created_at>?) ORDER BY next_review_at,id LIMIT ?''',
                 (now, now - 20 * 3600, min(5, max(1, limit)))).fetchall()
@@ -180,6 +182,7 @@ class Store:
             row = db.execute('''SELECT r.*, c.term,c.definition,c.translation,c.example,c.pronunciation,c.meanings
                 FROM reviews r JOIN cards c ON c.id=r.card_id
                 WHERE token=? AND chat_id=? AND message_id=? AND answered_at IS NULL
+                AND c.archived_at IS NULL
                 AND NOT EXISTS (SELECT 1 FROM review_items i WHERE i.review_token=r.token)
                 AND r.created_at>? AND NOT EXISTS (SELECT 1 FROM reviews newer
                     WHERE newer.card_id=r.card_id AND (newer.created_at>r.created_at
@@ -198,7 +201,7 @@ class Store:
             return card_data(row)
 
     def _due_reviews(self, db, now):
-        return db.execute('''SELECT c.* FROM cards c WHERE c.next_review_at<=?
+        return db.execute('''SELECT c.* FROM cards c WHERE c.next_review_at<=? AND c.archived_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM reviews r
                 LEFT JOIN review_items i ON i.review_token=r.token
                 LEFT JOIN review_batches b ON b.token=i.batch_token
@@ -280,7 +283,7 @@ class Store:
 
     def review_action(self, token, revision, chat_id, message_id, action, now=None):
         """Advance one bound panel atomically. Stale clicks only restore its current view."""
-        if action not in ('show', 'more', 'stop', *INTERVALS):
+        if action not in ('show', 'archive', 'more', 'stop', *INTERVALS):
             raise ValueError('Unknown review action')
         now = int(time.time() if now is None else now)
         with self.connect() as db:
@@ -300,6 +303,7 @@ class Store:
             view = self._review_view(db, token, now)
             if row['revision'] != revision or row['state'] == 'stopped':
                 return view
+            archived = False
             if action == 'stop':
                 db.execute("UPDATE review_batches SET state='stopped',revision=revision+1 WHERE token=?", (token,))
             elif action == 'more' and row['state'] == 'complete':
@@ -314,13 +318,20 @@ class Store:
                 card = view['card']
                 if action == 'show':
                     db.execute('UPDATE reviews SET revealed=1 WHERE token=?', (card['review_token'],))
-                elif action in INTERVALS and card['revealed']:
+                elif action == 'archive' or (action in INTERVALS and card['revealed']):
                     db.execute('UPDATE reviews SET answered_at=? WHERE token=?', (now, card['review_token']))
-                    db.execute('UPDATE cards SET review_count=review_count+1,next_review_at=? WHERE id=?',
-                               (now + INTERVALS[action] * 86400, card['id']))
+                    if action == 'archive':
+                        db.execute('UPDATE cards SET archived_at=? WHERE id=?', (now, card['id']))
+                        archived = True
+                    else:
+                        db.execute('UPDATE cards SET review_count=review_count+1,next_review_at=? WHERE id=?',
+                                   (now + INTERVALS[action] * 86400, card['id']))
                     if view['done'] + 1 == view['total']:
                         db.execute("UPDATE review_batches SET state='complete' WHERE token=?", (token,))
                 else:
                     return view
                 db.execute('UPDATE review_batches SET revision=revision+1 WHERE token=?', (token,))
-            return self._review_view(db, token, now)
+            view = self._review_view(db, token, now)
+            if archived:
+                view['archived'] = True
+            return view

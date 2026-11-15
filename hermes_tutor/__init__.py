@@ -94,7 +94,10 @@ def wire(application, adapter):
             await query.answer('Эта кнопка устарела. Продолжить повторение: /review.', show_alert=True)
             return
         try:
-            await query.answer()
+            if batch.get('archived'):
+                await query.answer('Карточка в архиве')
+            else:
+                await query.answer()
         except TelegramError as exc:
             log.warning('Review button acknowledgement failed: %s', exc)
         try:
@@ -123,7 +126,7 @@ def wire(application, adapter):
     application.add_handler(CommandHandler('start', welcome))
     application.add_handler(CommandHandler('review', review))
     application.add_handler(CallbackQueryHandler(batch_button,
-        pattern=r'^tutorq:[0-9a-f]{16}:[0-9]+:(show|again|good|easy|more|stop)$'))
+        pattern=r'^tutorq:[0-9a-f]{16}:[0-9]+:(show|again|good|easy|archive|more|stop)$'))
     application.add_handler(CallbackQueryHandler(button, pattern=r'^tutor:[0-9a-f]{16}:(show|again|good|easy)$'))
 
 

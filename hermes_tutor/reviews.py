@@ -20,9 +20,9 @@ def review_content(batch):
         else:
             text += f'Что значит «{card["term"]}»?'
             buttons.append([button('Показать ответ', 'show')])
-        buttons.append([button('На сегодня всё', 'stop')])
+        buttons.append([button('В архив', 'archive'), button('На сегодня всё', 'stop')])
     elif batch['state'] == 'complete':
-        text = f'Готово! Повторено {batch["done"]} из {batch["total"]} карточек.'
+        text = f'Готово! Обработано {batch["done"]} из {batch["total"]} карточек.'
         if batch['more']:
             text += '\n\nЕсть ещё слова для повторения. Продолжить?'
             buttons.append([button(f'Продолжить · до {REVIEW_LIMIT} карточек', 'more'),
@@ -30,7 +30,7 @@ def review_content(batch):
         else:
             text += '\nНа сегодня больше нет слов для повторения.'
     else:
-        text = f'На сегодня всё. Повторено {batch["done"]} из {batch["total"]} карточек.\nПродолжить позже: /review.'
+        text = f'На сегодня всё. Обработано {batch["done"]} из {batch["total"]} карточек.\nПродолжить позже: /review.'
     return dict(text=text, reply_markup=InlineKeyboardMarkup(buttons) if buttons else None)
 
 

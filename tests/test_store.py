@@ -90,6 +90,7 @@ class VocabularyTests(unittest.TestCase):
             stores = list(pool.map(lambda _: Store(legacy_path), range(4)))
         store = stores[0]
         before = store.lookup('treat')
+        self.assertIsNone(before['archived_at'])
         self.assertEqual(before['pronunciation'], '')
         self.assertEqual(before['meanings'][0]['translation'], 'лечить')
         card = store.reserve('42', now=3)[0]
