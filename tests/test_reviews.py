@@ -236,6 +236,31 @@ class ReviewPanelTests(unittest.IsolatedAsyncioTestCase):
         self.bot.edit_message_text.assert_awaited_once()
         self.assertEqual(self.bot.edit_message_text.call_args.kwargs['message_id'], 10)
 
+    async def test_review_command_replies_when_existing_panel_is_unchanged(self):
+        from telegram.error import BadRequest
+
+        await send_reviews(self.bot, '42', self.store)
+        self.bot.edit_message_text.side_effect = BadRequest('Message is not modified')
+        self.update.message = SimpleNamespace(reply_text=AsyncMock())
+        handler = next(handler.callback for handler in self.handlers
+                       if 'review' in getattr(handler, 'commands', ()))
+        with patch('hermes_tutor.reviews.Store', return_value=self.store):
+            await handler(self.update, SimpleNamespace(bot=self.bot))
+        self.update.message.reply_text.assert_awaited_once_with(
+            'Повторение уже открыто. Продолжи в сообщении с карточкой.')
+        self.bot.edit_message_text.assert_awaited_once()
+        self.bot.send_message.assert_awaited_once()
+
+    async def test_expired_button_acknowledgement_does_not_prevent_panel_edit(self):
+        from telegram.error import BadRequest
+
+        await send_reviews(self.bot, '42', self.store)
+        self.query.answer.side_effect = BadRequest('Query is too old and response timeout expired')
+        with self.assertLogs('hermes_tutor', level='WARNING'):
+            content = await self.press(self.bot.send_message.call_args.kwargs, 'show')
+        self.assertIn('Meaning: a word', content['text'])
+        self.query.answer.assert_awaited_once()
+
     async def test_unauthorized_and_unbound_buttons_never_edit_a_panel(self):
         await send_reviews(self.bot, '42', self.store)
         self.query.data = self.callback(self.bot.send_message.call_args.kwargs, 'show')

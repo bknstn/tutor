@@ -57,6 +57,7 @@ def format_card(card):
 
 
 def wire(application, adapter):
+    from telegram.error import TelegramError
     from telegram.ext import CallbackQueryHandler, CommandHandler
 
     async def welcome(update, context):
@@ -70,6 +71,8 @@ def wire(application, adapter):
             count = await send_reviews(context.bot, update.effective_chat.id)
             if count == 0:
                 await update.message.reply_text('На сегодня новых повторений нет. Отправь английское слово или фразу.')
+            elif count is None:
+                await update.message.reply_text('Повторение уже открыто. Продолжи в сообщении с карточкой.')
         except Exception:
             log.exception('Review delivery failed')
             await update.message.reply_text('Не удалось отправить повторение. Попробуй /review позже.')
@@ -79,21 +82,25 @@ def wire(application, adapter):
         if not authorized(update):
             await query.answer('Нет доступа', show_alert=True)
             return
-        acknowledged = False
         try:
             _, token, revision, action = query.data.split(':')
             batch = Store().review_action(token, int(revision), update.effective_chat.id,
                                          query.message.message_id, action)
-            if not batch:
-                await query.answer('Эта кнопка устарела. Продолжить повторение: /review.', show_alert=True)
-                return
+        except Exception:
+            log.exception('Review action failed')
+            await query.answer('Не удалось обновить повторение. Нажми кнопку ещё раз.', show_alert=True)
+            return
+        if not batch:
+            await query.answer('Эта кнопка устарела. Продолжить повторение: /review.', show_alert=True)
+            return
+        try:
             await query.answer()
-            acknowledged = True
+        except TelegramError as exc:
+            log.warning('Review button acknowledgement failed: %s', exc)
+        try:
             await edit_review(query.edit_message_text, batch)
         except Exception:
             log.exception('Review panel update failed; retrying the button restores stored progress')
-            if not acknowledged:
-                await query.answer('Не удалось обновить повторение. Нажми кнопку ещё раз.', show_alert=True)
 
     async def button(update, context):
         query = update.callback_query
